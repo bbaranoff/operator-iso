@@ -1,0 +1,83 @@
+name: release
+# A tag v* (or by hand, an existing tag): the live ISO of each profile (dsp, grgsm, full), built by
+# operator-iso from the packages of the PPA, cut in parts of 1900 MiB (a release asset is at most 2 GiB),
+# attached to the release of that tag with its SHA256SUMS-<profile>. A tag v0.* is a prerelease.
+#   put back together: cat operator-<profile>-*.iso.part-* > operator-<profile>.iso
+#                      sha256sum -c SHA256SUMS-<profile>
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "the tag of the release (it must exist)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: The release of the tag
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && exit 0
+          pre=""; case "$TAG" in v0.*) pre=--prerelease ;; esac
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" $pre --verify-tag --title "operator-iso $TAG" --notes "$(cat <<'NOTES'
+          The live ISO of the GSM bench (amd64, Ubuntu noble), built by operator-iso from the packages of
+          ppa:pl4ystore/ppa: nothing compiled. One per profile:
+
+          | profile | metapackage in the ISO |
+          |---|---|
+          | dsp | operator-dsp: the bench with the emulated C54x DSP |
+          | grgsm | operator-grgsm: the gr-gsm layer 1, no DSP |
+          | full | operator-full: both, every module and every tool of the PPA |
+
+          Each ISO is cut in parts of 1900 MiB. Put back together and check:
+
+              cat operator-full-*.iso.part-* > operator-full.iso
+              sha256sum -c SHA256SUMS-full      # (the name inside is the ISO's own)
+              qemu-system-x86_64 -cdrom operator-full.iso -m 8G -enable-kvm -cpu host -smp 4
+
+          Not in the ISO, fetched once at your request: the TI DSP ROM (sudo dspcon --dl-rom-web) and the
+          layer 1 firmware (sudo qosmocon --dl-l1-web).
+          NOTES
+          )"
+
+  iso:
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        profil: [dsp, grgsm, full]
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.TAG }}" }
+      - uses: actions/checkout@v4
+        with: { repository: bbaranoff/operator-full, path: operator-full }
+      - name: Disk (the runner keeps ~14 GB free; the chroot and its squashfs need more)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift
+          sudo docker image prune -af >/dev/null || true
+          df -h /
+      - name: Tools of the ISO (the Depends of operator-iso)
+        run: sudo apt-get install -y -q debootstrap squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools python3-pil python3-numpy fonts-ubuntu
+      - name: operator-iso ${{ matrix.profil }} --parts
+        run: sudo OPERATOR_FULL="$PWD/operator-full/operator-full" ISO_NOM=operator ./operator-iso "${{ matrix.profil }}" --parts --sortie "$RUNNER_TEMP/iso"
+      - name: Logs
+        if: always()
+        run: sudo tail -n 40 "$RUNNER_TEMP"/iso/logs/*.log "$RUNNER_TEMP"/iso/logs/iso-modules/bilan.txt 2>/dev/null || true
+      - name: Attach the parts to the release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cd "$RUNNER_TEMP/iso/images"
+          sudo mv SHA256SUMS "SHA256SUMS-${{ matrix.profil }}"
+          ls -lh
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber ./*.iso.part-* "SHA256SUMS-${{ matrix.profil }}"

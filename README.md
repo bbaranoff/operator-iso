@@ -36,4 +36,8 @@ Try it: `qemu-system-x86_64 -cdrom iso/images/<iso> -m 8G -enable-kvm -cpu host 
 `.github/workflows/operator-iso.yml`: at each push the command checked (shellcheck, dry runs) and the package
 built; by hand (`gh workflow run operator-iso -f profil=dsp`) the ISO itself, kept as an artifact.
 
+`.github/workflows/release.yml`: a tag `v*` builds the three ISOs (dsp, grgsm, full) and attaches them to the
+release of that tag, in parts of 1900 MiB with `SHA256SUMS-<profile>` (`v0.*`: a prerelease).
+`cat operator-full-*.iso.part-* > operator-full.iso && sha256sum -c SHA256SUMS-full`.
+
 The arm64 SD images: [operator-arm](https://github.com/bbaranoff/operator-arm).
