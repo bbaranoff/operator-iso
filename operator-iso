@@ -1,0 +1,109 @@
+#!/bin/bash
+# operator-iso - the live ISO of the GSM bench (amd64, Ubuntu noble), built from the packages of the PPA.
+#   It checks this machine (root, the tools, the disk), then calls « operator-full iso » (the build
+#   module's CIBLE=iso: debootstrap, the profile's metapackage in the chroot, casper, GRUB, Plymouth's
+#   « operator » theme), then writes SHA256SUMS next to the ISO, and parts of it if asked.
+#
+#   sudo operator-iso [dsp|grgsm|full] [--sortie DIR] [--parts]   default full, DIR ./iso
+#        dsp: operator-dsp (the emulated C54x DSP); grgsm: operator-grgsm (gr-gsm, no DSP);
+#        full: operator-full (both, and every module of the PPA)
+#        --parts: the ISO cut in parts of 1900 MiB (a GitHub release refuses a file over 2 GiB);
+#                 put back together with: cat NAME.iso.part-* > NAME.iso; sha256sum -c SHA256SUMS
+#   operator-iso check        the machine: what is missing, nothing is done
+#   operator-iso --dry-run    the steps, nothing is done
+#   operator-iso --help       this text
+#
+# The operator-full command: the one in the PATH (package operator-dsp), else $OPERATOR_FULL, else a
+# clone of github.com/bbaranoff/operator-full kept in ~/.cache/operator-iso (a build machine does not
+# need the bench itself: the bench goes into the ISO, not here).
+# The image: DIR/images/operator-full-<profile>-<date>.iso (ISO_NOM: another first word); the logs: DIR/logs.
+set -euo pipefail
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+DISQUE_MIN_GO=25          # the chroot of full (GNU Radio, QEMU, the modules) and its squashfs
+PART=1900M
+
+aide() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$SELF"; }
+DRY=0
+faire() { printf '  + %s\n' "$*"; [ "$DRY" = 1 ] || "$@"; }
+etape() { printf '\n== %s\n' "$*"; }
+
+# ── the operator-full command ─────────────────────────────────────────────────────────────
+operator_full() {
+    if [ -n "${OPERATOR_FULL:-}" ]; then echo "$OPERATOR_FULL"; return; fi
+    if command -v operator-full >/dev/null; then command -v operator-full; return; fi
+    local c="${XDG_CACHE_HOME:-$HOME/.cache}/operator-iso/operator-full"
+    if [ -d "$c/.git" ]; then faire git -C "$c" pull -q --ff-only >&2
+    else faire git clone -q --depth 1 "${DEPOTS_URL:-https://github.com/bbaranoff}/operator-full" "$c" >&2 \
+             || { echo "operator-iso : operator-full introuvable (sudo apt install operator-dsp, ou OPERATOR_FULL=/chemin/operator-full)" >&2; exit 1; }; fi
+    echo "$c/operator-full"
+}
+
+# ── the machine ───────────────────────────────────────────────────────────────────────────
+# tool -> its package (the Depends of operator-iso; listed here for a run from the clone)
+OUTILS="debootstrap:debootstrap mksquashfs:squashfs-tools xorriso:xorriso grub-mkrescue:grub-common
+        mformat:mtools git:git"
+manque() {   # prints the missing packages
+    local o
+    for o in $OUTILS; do command -v "${o%%:*}" >/dev/null || echo "${o#*:}"; done
+    [ -d /usr/lib/grub/i386-pc ]    || echo grub-pc-bin
+    [ -d /usr/lib/grub/x86_64-efi ] || echo grub-efi-amd64-bin
+    python3 -c 'import PIL, numpy' 2>/dev/null || echo "python3-pil python3-numpy"   # the Plymouth theme
+}
+disque_go() { df -BG --output=avail "$1" | tail -1 | tr -dc 0-9; }
+verifier() {   # DIR; 0: ready
+    local d="$1" m ok=0 libre
+    m="$(manque | tr '\n' ' ')"
+    if [ -n "${m// }" ]; then echo "  manque : $m(sudo apt install ${m% })"; ok=1; else echo "  outils : ok"; fi
+    [ "$(uname -m)" = x86_64 ] && echo "  machine : amd64" || { echo "  machine : $(uname -m) - l'ISO est amd64 (operator-arm pour une carte arm64)"; ok=1; }
+    libre="$(disque_go "$(dirname "$d")" 2>/dev/null || disque_go .)"
+    if [ "${libre:-0}" -ge "$DISQUE_MIN_GO" ]; then echo "  disque : ${libre} Go libres"
+    else echo "  disque : ${libre:-?} Go libres, il en faut ${DISQUE_MIN_GO}"; ok=1; fi
+    [ "$(id -u)" = 0 ] && echo "  root : oui" || echo "  root : non (sudo operator-iso ...)"
+    return $ok
+}
+
+# ── after the build: the sums, the parts ─────────────────────────────────────────────────
+sommes() {   # DIR PARTS
+    local img="$1/images" iso
+    [ "$DRY" = 1 ] && { echo "  + sha256sum $img/*.iso > $img/SHA256SUMS"; [ "$2" = 1 ] && echo "  + split -b $PART $img/<iso> $img/<iso>.part-"; return 0; }
+    iso="$(ls -t "$img"/*.iso 2>/dev/null | head -1)"
+    [ -n "$iso" ] || { echo "operator-iso : aucune ISO dans $img (journaux : $1/logs)" >&2; exit 1; }
+    if [ "$2" = 1 ]; then
+        etape "parties de $PART"
+        rm -f "$iso".part-*; split -b "$PART" -d -a 2 "$iso" "$iso.part-"
+        ls -1 "$iso".part-* | sed 's/^/  /'
+    fi
+    ( cd "$img" && sha256sum "$(basename "$iso")" > SHA256SUMS )
+    echo; echo "ISO : $iso ($(du -h "$iso" | cut -f1))"; cat "$img/SHA256SUMS"
+    echo "essai : qemu-system-x86_64 -cdrom $iso -m 8G -enable-kvm -cpu host -smp 4"
+}
+
+# ── the arguments ────────────────────────────────────────────────────────────────────────
+profil=full; sortie="$PWD/iso"; parts=0; cmd=build
+while [ $# -gt 0 ]; do
+    case "$1" in
+        dsp|grgsm|full) profil="$1" ;;
+        check)     cmd=check ;;
+        --sortie)  sortie="${2:?--sortie DIR}"; shift ;;
+        --sortie=*) sortie="${1#--sortie=}" ;;
+        --parts)   parts=1 ;;
+        --dry-run) DRY=1 ;;
+        -h|--help|help) aide; exit 0 ;;
+        *) echo "operator-iso : inconnu : $1 (operator-iso --help)" >&2; exit 2 ;;
+    esac
+    shift
+done
+case "$sortie" in /*) ;; *) sortie="$PWD/$sortie" ;; esac
+
+if [ "$cmd" = check ]; then etape "la machine"; verifier "$sortie"; exit; fi
+[ "$DRY" = 1 ] && echo "operator-iso : --dry-run : les étapes, rien n'est fait"
+etape "la machine"
+if ! verifier "$sortie"; then [ "$DRY" = 1 ] || { echo "operator-iso : la machine n'est pas prête (ci-dessus)" >&2; exit 1; }; fi
+[ "$DRY" = 1 ] || [ "$(id -u)" = 0 ] || { echo "operator-iso : il faut être root (debootstrap, chroot) : sudo operator-iso $profil" >&2; exit 1; }
+of="$(operator_full)"
+etape "l'ISO, profil $profil : operator-full iso"
+dry=(); [ "$DRY" = 1 ] && dry=(--dry-run)
+echo "  + $of iso $profil --sortie $sortie ${dry[*]}"
+"$of" iso "$profil" --sortie "$sortie" "${dry[@]}"
+etape "les sommes"
+sommes "$sortie" "$parts"

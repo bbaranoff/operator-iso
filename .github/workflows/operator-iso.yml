@@ -1,0 +1,74 @@
+name: operator-iso
+# On each push: the command checked (bash -n, shellcheck errors, dry runs with operator-full's clone),
+# the package built. By hand (workflow_dispatch): the ISO of a profile, kept as an artifact.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      profil:
+        description: "the ISO's profile: dsp, grgsm or full"
+        default: "full"
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: bbaranoff/operator-full, path: operator-full }
+      - name: Syntax
+        run: |
+          bash -n operator-iso; sh -n osmo-build-iso
+          sudo apt-get install -y -q shellcheck
+          shellcheck -S error operator-iso
+      - name: Help, check and dry runs
+        env: { OPERATOR_FULL: "${{ github.workspace }}/operator-full/operator-full" }
+        run: |
+          ./operator-iso --help | grep -q 'operator-full iso'
+          ./operator-iso check || true
+          for p in dsp grgsm full; do ./operator-iso $p --parts --dry-run; done
+          ./osmo-build-iso dsp --dry-run | grep -q 'operator-full iso'
+
+  paquet:
+    runs-on: ubuntu-24.04
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - name: dpkg-buildpackage
+        run: |
+          sudo apt-get install -y -q debhelper
+          dpkg-buildpackage -us -uc -b -d
+          mkdir -p debs; cp ../*.deb debs/
+          dpkg-deb -f debs/*.deb Package Depends; dpkg-deb -c debs/*.deb | grep -E 'usr/bin/(operator-iso|osmo-build-iso)'
+      - uses: actions/upload-artifact@v4
+        with: { name: operator-iso-deb, path: debs/*.deb }
+
+  iso:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    needs: check
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: bbaranoff/operator-full, path: operator-full }
+      - name: Disk (the runner keeps ~14 GB free; the chroot and its squashfs need more)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune -af >/dev/null || true
+          df -h /
+      - name: Tools of the ISO (the Depends of operator-iso)
+        run: sudo apt-get install -y -q debootstrap squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools python3-pil python3-numpy fonts-ubuntu
+      - name: operator-iso ${{ inputs.profil }}
+        run: sudo OPERATOR_FULL="$PWD/operator-full/operator-full" ./operator-iso "${{ inputs.profil }}" --sortie "$RUNNER_TEMP/iso"
+      - name: Logs
+        if: always()
+        run: sudo tail -n 40 "$RUNNER_TEMP"/iso/logs/*.log 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: operator-iso-${{ inputs.profil }}
+          path: |
+            ${{ runner.temp }}/iso/images/*.iso
+            ${{ runner.temp }}/iso/images/SHA256SUMS
+          compression-level: 0

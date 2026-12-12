@@ -1,0 +1,39 @@
+# operator-iso
+
+The live ISO of the GSM bench (amd64, Ubuntu noble), from **one command** and the packages of the PPA:
+nothing is compiled.
+
+```sh
+sudo add-apt-repository -y ppa:pl4ystore/ppa && sudo apt install operator-iso
+operator-iso check                       # the machine: tools, disk (25 GB), root
+sudo operator-iso full                   # dsp | grgsm | full (default) -> ./iso/images/*.iso
+sudo operator-iso dsp --sortie /srv/iso --parts   # + parts of 1900 MiB for a GitHub release
+operator-iso --dry-run                   # the steps, nothing is done
+osmo-build-iso ...                       # the same command (exec operator-iso), under the name of osmo-operator's build-iso.sh
+```
+
+| profile | metapackage in the ISO |
+|---|---|
+| `dsp` | `operator-dsp`: the bench with the emulated C54x DSP |
+| `grgsm` | `operator-grgsm`: the gr-gsm layer 1, no DSP |
+| `full` | `operator-full`: both, and every module of the PPA |
+
+## How
+
+`operator-iso` checks the machine, then calls **`operator-full iso PROFILE`**
+([operator-full](https://github.com/bbaranoff/operator-full)), which runs the build module's
+`compile.sh CIBLE=iso` ([build](https://github.com/bbaranoff/build): debootstrap, the profile's metapackage
+from the PPA in the chroot, casper, GRUB, Plymouth's « operator » theme). Then it writes `SHA256SUMS`.
+
+The `operator-full` command: the one in the `PATH` (package `operator-dsp`), else `$OPERATOR_FULL`, else a
+clone of operator-full in `~/.cache/operator-iso`. The build machine does not need the bench: the package
+`operator-iso` only brings the tools (debootstrap, squashfs-tools, xorriso, GRUB, mtools, Pillow).
+
+Try it: `qemu-system-x86_64 -cdrom iso/images/<iso> -m 8G -enable-kvm -cpu host -smp 4`.
+
+## CI
+
+`.github/workflows/operator-iso.yml`: at each push the command checked (shellcheck, dry runs) and the package
+built; by hand (`gh workflow run operator-iso -f profil=dsp`) the ISO itself, kept as an artifact.
+
+The arm64 SD images: [operator-arm](https://github.com/bbaranoff/operator-arm).

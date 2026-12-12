@@ -1,0 +1,38 @@
+Source: operator-iso
+Section: admin
+Priority: optional
+Maintainer: bbaranoff <bastienbaranoff@hotmail.fr>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Homepage: https://github.com/bbaranoff/operator-iso
+Rules-Requires-Root: no
+
+Package: operator-iso
+Architecture: all
+Depends: ${misc:Depends},
+ debootstrap,
+ squashfs-tools,
+ xorriso,
+ grub-common,
+ grub-pc-bin,
+ grub-efi-amd64-bin,
+ mtools,
+ python3-pil,
+ python3-numpy,
+ fonts-ubuntu,
+ git,
+ ca-certificates
+Suggests: operator-dsp, operator-arm
+Description: Build the live ISO of the GSM bench from the packages of the PPA
+ The operator-iso command builds a live amd64 ISO (Ubuntu noble, Plymouth's
+ « operator » theme) of the bench for one profile: dsp (operator-dsp, the
+ emulated C54x DSP), grgsm (operator-grgsm, gr-gsm) or full (operator-full).
+ Nothing is compiled: the profile's metapackage comes from ppa:pl4ystore/ppa
+ into the chroot. It checks the machine (tools, disk), calls
+ « operator-full iso » (the build module's CIBLE=iso), then writes SHA256SUMS
+ and, with --parts, cuts the ISO for a GitHub release.
+ .
+ This package brings the tools of the build machine (debootstrap, squashfs,
+ xorriso, GRUB); the bench itself goes into the ISO, not onto this machine.
+ osmo-build-iso is the same command, under the name of osmo-operator's
+ build-iso.sh.
