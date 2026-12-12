@@ -30,7 +30,9 @@ jobs:
           pre=""; case "$TAG" in v0.*) pre=--prerelease ;; esac
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" $pre --verify-tag --title "operator-iso $TAG" --notes "$(cat <<'NOTES'
           The live ISO of the GSM bench (amd64, Ubuntu noble), built by operator-iso from the packages of
-          ppa:pl4ystore/ppa: nothing compiled. One per profile:
+          ppa:pl4ystore/ppa: nothing compiled. A GNOME desktop (the live user is logged in; sudo without a
+          password) with the bench's window osmo-gtk in the menu, the emulated phone c123, and every tool of
+          the bench as a command osmo-<name> (operator-tools). One ISO per profile:
 
           | profile | metapackage in the ISO |
           |---|---|
@@ -62,22 +64,23 @@ jobs:
         with: { ref: "${{ env.TAG }}" }
       - uses: actions/checkout@v4
         with: { repository: bbaranoff/operator-full, path: operator-full }
-      - name: Disk (the runner keeps ~14 GB free; the chroot and its squashfs need more)
+      - name: Disk (built on /mnt, the runner's second disk, ~70 GB; / is cleaned for apt)
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift
           sudo docker image prune -af >/dev/null || true
-          df -h /
+          sudo mkdir -p /mnt/iso
+          df -h / /mnt
       - name: Tools of the ISO (the Depends of operator-iso)
         run: sudo apt-get install -y -q debootstrap squashfs-tools xorriso grub-common grub-pc-bin grub-efi-amd64-bin mtools python3-pil python3-numpy fonts-ubuntu
       - name: operator-iso ${{ matrix.profil }} --parts
-        run: sudo OPERATOR_FULL="$PWD/operator-full/operator-full" ISO_NOM=operator ./operator-iso "${{ matrix.profil }}" --parts --sortie "$RUNNER_TEMP/iso"
+        run: sudo OPERATOR_FULL="$PWD/operator-full/operator-full" ISO_NOM=operator ./operator-iso "${{ matrix.profil }}" --parts --sortie /mnt/iso
       - name: Logs
         if: always()
-        run: sudo tail -n 40 "$RUNNER_TEMP"/iso/logs/*.log "$RUNNER_TEMP"/iso/logs/iso-modules/bilan.txt 2>/dev/null || true
+        run: sudo tail -n 40 /mnt/iso/logs/*.log /mnt/iso/logs/iso-modules/bilan.txt 2>/dev/null || true
       - name: Attach the parts to the release
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          cd "$RUNNER_TEMP/iso/images"
+          cd /mnt/iso/images
           sudo mv SHA256SUMS "SHA256SUMS-${{ matrix.profil }}"
           ls -lh
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber ./*.iso.part-* "SHA256SUMS-${{ matrix.profil }}"

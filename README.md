@@ -8,9 +8,15 @@ sudo add-apt-repository -y ppa:pl4ystore/ppa && sudo apt install operator-iso
 operator-iso check                       # the machine: tools, disk (25 GB), root
 sudo operator-iso full                   # dsp | grgsm | full (default) -> ./iso/images/*.iso
 sudo operator-iso dsp --sortie /srv/iso --parts   # + parts of 1900 MiB for a GitHub release
+sudo operator-iso grgsm --sans-bureau      # a console only, no GNOME, no osmo-gtk
 operator-iso --dry-run                   # the steps, nothing is done
 osmo-build-iso ...                       # the same command (exec operator-iso), under the name of osmo-operator's build-iso.sh
 ```
+
+By default the ISO has a desktop: GNOME (`ubuntu-desktop-minimal`, without firefox and snapd), the live user
+logged in, the bench's window **osmo-gtk** in the menu with every tool it runs (`operator-tools`: the
+commands `osmo-<name>`). `--sans-bureau`: a console only. `ISO_PAQUETS`, `MODULES`: other packages, other
+modules of the build module.
 
 | profile | metapackage in the ISO |
 |---|---|

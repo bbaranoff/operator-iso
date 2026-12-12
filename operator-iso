@@ -7,12 +7,17 @@
 #   sudo operator-iso [dsp|grgsm|full] [--sortie DIR] [--parts]   default full, DIR ./iso
 #        dsp: operator-dsp (the emulated C54x DSP); grgsm: operator-grgsm (gr-gsm, no DSP);
 #        full: operator-full (both, and every module of the PPA)
+#        --sans-bureau: a console only (no GNOME, no osmo-gtk)
 #        --parts: the ISO cut in parts of 1900 MiB (a GitHub release refuses a file over 2 GiB);
 #                 put back together with: cat NAME.iso.part-* > NAME.iso; sha256sum -c SHA256SUMS
 #   operator-iso check        the machine: what is missing, nothing is done
 #   operator-iso --dry-run    the steps, nothing is done
 #   operator-iso --help       this text
 #
+# The desktop, by default: GNOME (ubuntu-desktop-minimal, without firefox and snapd: their snap does not
+# install in a chroot; ISO_PAQUETS to change it), the live user logged in by casper, and the bench's
+# window osmo-gtk with every tool it runs (the build module's MODULES=osmo-gtk,operator-tools, from the
+# PPA): osmo-gtk in the menu, c123, the commands osmo-<name>.
 # The operator-full command: the one in the PATH (package operator-dsp), else $OPERATOR_FULL, else a
 # clone of github.com/bbaranoff/operator-full kept in ~/.cache/operator-iso (a build machine does not
 # need the bench itself: the bench goes into the ISO, not here).
@@ -79,7 +84,7 @@ sommes() {   # DIR PARTS
 }
 
 # ── the arguments ────────────────────────────────────────────────────────────────────────
-profil=full; sortie="$PWD/iso"; parts=0; cmd=build
+profil=full; sortie="$PWD/iso"; parts=0; cmd=build; bureau=1
 while [ $# -gt 0 ]; do
     case "$1" in
         dsp|grgsm|full) profil="$1" ;;
@@ -87,6 +92,7 @@ while [ $# -gt 0 ]; do
         --sortie)  sortie="${2:?--sortie DIR}"; shift ;;
         --sortie=*) sortie="${1#--sortie=}" ;;
         --parts)   parts=1 ;;
+        --sans-bureau) bureau=0 ;;
         --dry-run) DRY=1 ;;
         -h|--help|help) aide; exit 0 ;;
         *) echo "operator-iso : inconnu : $1 (operator-iso --help)" >&2; exit 2 ;;
@@ -101,7 +107,11 @@ etape "la machine"
 if ! verifier "$sortie"; then [ "$DRY" = 1 ] || { echo "operator-iso : la machine n'est pas prête (ci-dessus)" >&2; exit 1; }; fi
 [ "$DRY" = 1 ] || [ "$(id -u)" = 0 ] || { echo "operator-iso : il faut être root (debootstrap, chroot) : sudo operator-iso $profil" >&2; exit 1; }
 of="$(operator_full)"
-etape "l'ISO, profil $profil : operator-full iso"
+if [ "$bureau" = 1 ]; then   # read by the build module (compile.sh): the live system's packages, the modules added
+    export ISO_PAQUETS="${ISO_PAQUETS-ubuntu-desktop-minimal firefox- snapd-}"
+    export MODULES="${MODULES-osmo-gtk,operator-tools}"
+fi
+etape "l'ISO, profil $profil${MODULES:+ + $MODULES}${ISO_PAQUETS:+, bureau : $ISO_PAQUETS} : operator-full iso"
 dry=(); [ "$DRY" = 1 ] && dry=(--dry-run)
 echo "  + $of iso $profil --sortie $sortie ${dry[*]}"
 "$of" iso "$profil" --sortie "$sortie" "${dry[@]}"
