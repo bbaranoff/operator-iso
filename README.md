@@ -3,8 +3,13 @@
 The live ISO of the GSM bench (amd64, Ubuntu noble), from **one command** and the packages of the PPA:
 nothing is compiled.
 
+The packages are in the apt repository of c54x.org (Ubuntu 24.04; « the PPA » below: it replaces the
+Launchpad PPA `ppa:pl4ystore/ppa`, see [osmo-ppa](https://github.com/bbaranoff/osmo-ppa)).
+
 ```sh
-sudo add-apt-repository -y ppa:pl4ystore/ppa && sudo apt install operator-iso
+sudo curl -fsSL https://c54x.org/git/api/packages/c54x/debian/repository.key -o /etc/apt/keyrings/c54x.asc
+echo "deb [signed-by=/etc/apt/keyrings/c54x.asc] https://c54x.org/git/api/packages/c54x/debian noble main" | sudo tee /etc/apt/sources.list.d/c54x.list
+sudo apt update && sudo apt install operator-iso
 operator-iso check                       # the machine: tools, disk (25 GB), root
 sudo operator-iso full                   # dsp | grgsm | full (default) -> ./iso/images/*.iso
 sudo operator-iso dsp --sortie /srv/iso --parts   # + parts of 1900 MiB for a GitHub release
